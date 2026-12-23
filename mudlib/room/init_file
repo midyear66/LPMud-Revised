@@ -58,12 +58,6 @@ obj/trace.c
 obj/trace2.c
 obj/wiz_bull_board.c
 obj/wiz_bull_board2.c
-players/lars/board.c
-players/lars/mapper.c
-players/lars/rand.c
-players/lars/room.c
-players/lars/wand.c
-players/lars/workroom.c
 room/room.c
 room/adv_inner.c
 room/adv_inner2.c

@@ -4,6 +4,7 @@ import json
 import os
 import socket
 import threading
+import time
 
 from flask import Blueprint, render_template, session
 from flask_sock import Sock
@@ -15,6 +16,15 @@ sock = Sock()
 
 MUD_HOST = os.environ.get("MUD_HOST", "lpmud-server")
 MUD_PORT = int(os.environ.get("MUD_PORT", "4000"))
+
+# Each open client occupies a server thread for as long as it is connected.
+# Keep this below --threads in the Dockerfile, so the panel stays responsive.
+MAX_CLIENTS = 24
+_client_slots = threading.BoundedSemaphore(MAX_CLIENTS)
+
+# The browser pings every 30 seconds. Without any message for this long it is
+# gone (background tabs may slow the pings down to about one a minute).
+CLIENT_TIMEOUT_SECONDS = 180
 
 # Telnet protocol bytes
 IAC = 0xFF
@@ -132,9 +142,24 @@ def mud_proxy(ws):
         _ws_send(ws, {"type": "error", "message": "Not authenticated"})
         return
 
+    if not _client_slots.acquire(blocking=False):
+        _ws_send(
+            ws,
+            {"type": "error", "message": "Too many web clients are open. Try again later."},
+        )
+        return
+    try:
+        _bridge(ws)
+    finally:
+        _client_slots.release()
+
+
+def _bridge(ws):
+    """Relay between one browser and the MUD until either side is gone."""
     telnet_sock = None
     shutdown_evt = threading.Event()
     reader_thread = None
+    last_message = time.monotonic()
 
     try:
         while True:
@@ -144,9 +169,12 @@ def mud_proxy(ws):
                 # WebSocket closed
                 break
 
-            # timeout — no message, just loop back
+            # timeout — no message, loop back unless the browser is gone
             if raw is None:
+                if time.monotonic() - last_message > CLIENT_TIMEOUT_SECONDS:
+                    break
                 continue
+            last_message = time.monotonic()
 
             try:
                 msg = json.loads(raw)

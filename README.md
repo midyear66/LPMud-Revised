@@ -250,7 +250,7 @@ docker compose -f docker/docker-compose.yml up -d admin
 | **Players** | Browse, create, edit, and delete player save files, and reset passwords — stats, levels, inventory, flags. Live online/offline status badges poll every 10 seconds; editing is disabled while a player is online or stale to prevent save conflicts |
 | **Backups** | Create, download, restore, and delete tar.gz backups of mudlib, saves, or logs. Restoring requires the game server to be stopped, and first saves the current state as a `pre-restore` backup |
 | **Scheduler** | Daily schedules for automatic map regeneration and backups, backup retention policy (configurable daily/monthly/yearly limits with automatic pruning), and on-demand actions |
-| **Play MUD** | In-browser MUD client using xterm.js — opens in a popup window from the dashboard. WebSocket-to-telnet proxy handles connection, ANSI colors, telnet ECHO negotiation (password hiding), command history (up/down arrows), and 30-second keepalive pings. No separate telnet client needed |
+| **Play MUD** | In-browser MUD client using xterm.js — opens in a popup window from the dashboard. WebSocket-to-telnet proxy handles connection, ANSI colors, telnet ECHO negotiation (password hiding), command history (up/down arrows), and 30-second keepalive pings. Up to 24 clients can be open at once. No separate telnet client needed |
 
 ### Security
 
