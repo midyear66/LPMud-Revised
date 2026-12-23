@@ -1,3 +1,10 @@
+# Keep container logs from growing without limit
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   lpmud:
     build:
@@ -8,6 +15,7 @@ services:
     volumes:
       # Mount mudlib for live editing (optional — remove for production)
       - ../mudlib:/mud/lib
+    logging: *logging
     restart: unless-stopped
 
   tools:
@@ -48,6 +56,7 @@ services:
       - "host.docker.internal:host-gateway"
     security_opt:
       - no-new-privileges:true
+    logging: *logging
     restart: unless-stopped
     depends_on:
       - lpmud

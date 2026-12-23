@@ -21,7 +21,7 @@ This project builds on the work of many contributors to the LPmud ecosystem:
 
 ## Architecture
 
-- **Driver**: [ldmud](https://github.com/ldmud/ldmud) 3.6.x, compiled from source in a multi-stage Docker build
+- **Driver**: [ldmud](https://github.com/ldmud/ldmud) 3.6.8, compiled from source in a multi-stage Docker build (pinned by `LDMUD_VERSION` in `docker/Dockerfile`)
 - **Base image**: Debian bookworm-slim
 - **Mudlib**: LPmud 2.4.5 (ldmud's pre-ported [lp-245](https://github.com/ldmud/ldmud/tree/master/mud/lp-245))
 - **Compat mode**: Enabled (`--compat`) for 2.4.5 mudlib compatibility
@@ -29,7 +29,8 @@ This project builds on the work of many contributors to the LPmud ecosystem:
 - **Admin dashboard**: Flask + Gunicorn, runs as a separate Docker service
 - **Mudlib editing**: Mounted as a Docker volume for live editing during development
 - **Configuration**: `config/ldmud.conf` in ldmud `--args` format (one flag per line)
-- **Health checks**: Both containers define Docker `HEALTHCHECK` directives (TCP probe on 4000, HTTP probe on 8080)
+- **Health checks**: Both containers define Docker `HEALTHCHECK` directives (listening socket on 4000, HTTP probe on 8080). The game probe does not connect, because every connection creates a player object
+- **Logging**: Container logs are rotated (3 files of 10 MB each per container)
 - **Security**: Both containers run as non-root users
 
 ## Prerequisites

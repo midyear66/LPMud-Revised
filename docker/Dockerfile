@@ -14,9 +14,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libjson-c-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# Clone and build ldmud
+# Clone and build ldmud, pinned so that a rebuild cannot change the driver
+ARG LDMUD_VERSION=3.6.8
 WORKDIR /build
-RUN git clone --depth 1 https://github.com/ldmud/ldmud.git
+RUN git clone --depth 1 --branch "$LDMUD_VERSION" https://github.com/ldmud/ldmud.git
 
 WORKDIR /build/ldmud/src
 RUN ./autogen.sh \
@@ -55,7 +56,9 @@ USER mud
 
 EXPOSE 4000
 
+# Look for a listening socket on port 4000 (hex 0FA0, state 0A) instead of
+# connecting: every connection makes the game create a player object.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD bash -c 'echo > /dev/tcp/localhost/4000' || exit 1
+    CMD grep -qE ':0FA0 [0-9A-F:]+ 0A ' /proc/net/tcp /proc/net/tcp6 || exit 1
 
 CMD ["ldmud", "--args", "/mud/ldmud.conf"]
