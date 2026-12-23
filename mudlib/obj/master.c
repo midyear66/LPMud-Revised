@@ -2241,7 +2241,8 @@ void clear_online_markers()
     if (files) {
         int i;
         for (i = 0; i < sizeof(files); i++)
-            rm("/players/.online/" + files[i]);
+            if (files[i] != "." && files[i] != "..")
+                rm("/players/.online/" + files[i]);
     }
 
     mkdir("/players/.connected");
@@ -2249,7 +2250,8 @@ void clear_online_markers()
     if (files) {
         int i;
         for (i = 0; i < sizeof(files); i++)
-            rm("/players/.connected/" + files[i]);
+            if (files[i] != "." && files[i] != "..")
+                rm("/players/.connected/" + files[i]);
     }
 }
 

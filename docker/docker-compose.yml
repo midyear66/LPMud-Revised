@@ -26,7 +26,9 @@ services:
       dockerfile: admin/Dockerfile
     container_name: lpmud-admin
     ports:
-      - "8080:8080"              # Use 127.0.0.1:8080:8080 in production
+      # Published ports bypass ufw, so bind to one address: localhost by
+      # default, or a private (VPN) address set as ADMIN_BIND_IP in .env
+      - "${ADMIN_BIND_IP:-127.0.0.1}:8080:8080"
     volumes:
       - ../mudlib:/mud/lib       # Read-write so admin can edit player saves
       - ../docs:/docs

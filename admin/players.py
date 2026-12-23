@@ -3,11 +3,14 @@
 import os
 import re
 import shutil
+import tempfile
 
 from flask import (
     Blueprint, render_template, request, redirect,
     url_for, flash, current_app, jsonify,
 )
+
+from passlib.hash import sha512_crypt
 
 from auth import login_required
 
@@ -84,7 +87,7 @@ def _parse_save_file(path: str) -> dict[str, str]:
     """Parse an ldmud save_object file into a dict of variable_name -> raw_value."""
     data = {}
     try:
-        with open(path, "r", errors="replace") as f:
+        with open(path, "r", encoding="utf-8", errors="surrogateescape") as f:
             for line in f:
                 line = line.rstrip("\n")
                 if not line:
@@ -102,20 +105,32 @@ def _parse_save_file(path: str) -> dict[str, str]:
 
 
 def _write_save_file(path: str, data: dict[str, str]):
-    """Write a dict back to ldmud save_object format."""
-    with open(path, "w") as f:
-        for key, value in data.items():
-            if value:
-                f.write(f"{key} {value}\n")
-            else:
-                f.write(f"{key}\n")
+    """Write a dict back to ldmud save_object format, replacing atomically."""
+    fd, tmp = tempfile.mkstemp(prefix=".edit-", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as f:
+            for key, value in data.items():
+                if value:
+                    f.write(f"{key} {value}\n")
+                else:
+                    f.write(f"{key}\n")
+        shutil.copymode(path, tmp)
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
 
 
 def _display_value(raw: str) -> str:
-    """Convert raw save value to display string. Strips quotes from strings."""
-    if raw.startswith('"') and raw.endswith('"'):
-        return raw[1:-1]
-    return raw
+    """Convert raw save value to display string. Strips quotes from strings.
+
+    Escapes such as \\n are shown as they stand in the file.
+    """
+    if len(raw) >= 2 and raw.startswith('"') and raw.endswith('"'):
+        raw = raw[1:-1]
+    # Bytes that are not valid UTF-8 cannot be sent to the browser
+    return raw.encode("utf-8", "replace").decode("utf-8")
 
 
 def _to_save_value(field_name: str, input_type: str, value: str) -> str:
@@ -127,9 +142,15 @@ def _to_save_value(field_name: str, input_type: str, value: str) -> str:
         except ValueError:
             return "0"
     else:
-        # String field — quote it
-        # Escape backslashes and quotes within
-        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+        # String field: quote it. Existing escapes are kept as they are; bare
+        # quotes and a trailing backslash are escaped. A line break would let
+        # the value spill into another variable.
+        value = re.sub(r"[\r\n]+", " ", value)
+        escaped = re.sub(
+            r'\\.|"|\\$',
+            lambda m: m.group() if len(m.group()) == 2 else "\\" + m.group(),
+            value,
+        )
         return f'"{escaped}"'
 
 
@@ -144,7 +165,25 @@ def _get_field_type(field_name: str) -> str:
 
 def _safe_filename(name: str) -> bool:
     """Validate that a player filename is safe."""
-    return bool(re.match(r'^[a-z][a-z0-9]{0,10}$', name))
+    return bool(re.fullmatch(r'[a-z][a-z0-9]{0,10}', name))
+
+
+def _in_game(name: str) -> bool:
+    """True if the game has this player loaded and would overwrite the file."""
+    return os.path.isfile(os.path.join(_save_dir(), ".online", name))
+
+
+def _password_problem(password: str, confirm: str) -> str | None:
+    """Return why a new password is unacceptable, or None if it is fine."""
+    if password != confirm:
+        return "The passwords do not match."
+    if not 8 <= len(password) <= 64:
+        return "The password must have 8 to 64 characters."
+    if not re.fullmatch(r"[!-~]+", password):
+        return "Use only plain letters, digits and symbols, without spaces."
+    if password.startswith("!"):
+        return "The password cannot start with '!': the game reads that as a command."
+    return None
 
 
 @players_bp.route("/players")
@@ -315,6 +354,10 @@ def player_save(name):
         flash(f"Player '{name}' not found.", "error")
         return redirect(url_for("players.players_list"))
 
+    if _in_game(name):
+        flash(f"{name} is in the game. Edit them after they quit.", "error")
+        return redirect(url_for("players.players_list"))
+
     # Read existing data to preserve non-editable fields
     data = _parse_save_file(path)
 
@@ -323,18 +366,48 @@ def player_save(name):
     for fname in _ALL_FIELD_NAMES:
         if fname in request.form:
             new_val = request.form[fname]
+            # Leave untouched fields exactly as the game wrote them. An unset
+            # string is stored as the number 0, which must not become "0".
+            if new_val == _display_value(data.get(fname, "")):
+                continue
             ftype = _get_field_type(fname)
-            save_val = _to_save_value(fname, ftype, new_val)
-            old_val = data.get(fname, "")
-            if save_val != old_val:
-                changes.append(fname)
-            data[fname] = save_val
-
-    _write_save_file(path, data)
+            data[fname] = _to_save_value(fname, ftype, new_val)
+            changes.append(fname)
 
     if changes:
+        _write_save_file(path, data)
         flash(f"Saved {name}: updated {', '.join(changes)}.", "success")
     else:
         flash(f"Saved {name}: no changes.", "info")
 
+    return redirect(url_for("players.player_edit", name=name))
+
+
+@players_bp.route("/players/<name>/password", methods=["POST"])
+@login_required
+def player_password(name):
+    if not _safe_filename(name):
+        flash("Invalid player name.", "error")
+        return redirect(url_for("players.players_list"))
+
+    path = os.path.join(_save_dir(), f"{name}.o")
+    if not os.path.isfile(path):
+        flash(f"Player '{name}' not found.", "error")
+        return redirect(url_for("players.players_list"))
+
+    if _in_game(name):
+        flash(f"{name} is in the game. Reset the password after they quit.", "error")
+        return redirect(url_for("players.players_list"))
+
+    password = request.form.get("password", "")
+    problem = _password_problem(password, request.form.get("confirm", ""))
+    if problem:
+        flash(problem, "error")
+        return redirect(url_for("players.player_edit", name=name))
+
+    data = _parse_save_file(path)
+    # Same format as hash_password() in mudlib/obj/player.c
+    data["password"] = f'"{sha512_crypt.using(rounds=5000).hash(password)}"'
+    _write_save_file(path, data)
+    flash(f"Password for {name} changed.", "success")
     return redirect(url_for("players.player_edit", name=name))

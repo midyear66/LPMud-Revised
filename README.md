@@ -46,6 +46,7 @@ cd LPMud-Revised
 # Set up environment variables (required for admin interface)
 cp docker/.env.example docker/.env
 # Edit docker/.env with your own ADMIN_PASSWORD and SECRET_KEY
+# (the admin panel refuses to start with the placeholder values)
 
 # Build the containers (compiles ldmud from source, bundles the mudlib)
 docker compose -f docker/docker-compose.yml build
@@ -103,7 +104,6 @@ lpmud/
 ├── backups/                # Backup archives (bind-mounted, gitignored)
 ├── admin-data/             # Admin persistent data (bind-mounted, gitignored)
 ├── .gitignore
-├── CLAUDE.md               # AI assistant project context
 └── README.md               # This file
 ```
 
@@ -158,7 +158,8 @@ Use `mudlib-orig/` to diff against the unmodified source.
 - **Familiar orb** — Cloneable wizard tool (`obj/familiar_orb.c`) that lets any wizard conjure and control a remote familiar NPC. Commands: `familiar create <desc>`, `look`, `move`, `say`, `emote`, `send`, `recall`, `where`, `mute`, `destroy` (also via `fm` shorthand). The familiar relays room messages back to the wizard with a `[Familiar]` prefix, flees when attacked, and can be used to scout rooms remotely. Level-gated to wizards (level 20+); non-wizards cannot pick it up. Dropping the orb destroys it and any active familiar. Familiar NPC: `obj/familiar.c`.
 - **Dragonlance Area** — 48-room themed area inspired by the Dragonlance Chronicles (Weis & Hickman), entered from the western plains (`room/plane10`). Four sub-areas spanning all level ranges: **Solace** (tree-top village, levels 1-5) with the Inn of the Last Home and the Blue Crystal Staff quest; **Xak Tsaroth** (ruined city, levels 5-10) with draconians and the black dragon Khisanth guarding the Disks of Mishakal; **Pax Tharkas** (mountain fortress, levels 10-15) occupied by the Dragonarmy under Highlord Verminaard; and the **Temple of the Dark Queen** (level 16+ portal) featuring the Avatar of Takhisis as the final boss. Four quests with iconic NPCs (Goldmoon, Riverwind, Fizban/Paladine, Elistan, Laurana), each awarding XP and unique equipment. Rooms organized in `room/dragonlance/{roads,solace,xak_tsaroth,pax_tharkas,temple}/`. Controllers: `obj/dl_staff_quest.c`, `obj/dl_disks_quest.c`, `obj/dl_pax_quest.c`, `obj/dl_takhisis_quest.c`.
 - **Weapon/armor shop system** — Reusable shop base (`obj/weapon_shop.c`) that any room can inherit to become a weapon and armor shop with buy/sell/list/value commands. Shops stock a fixed set of always-available items (restocked on reset) plus 5-10 random items from a configurable pool. Items are hidden from the room inventory listing and protected from NPC pickup. Both the village shop (`room/shop.c`) and the Solace shop (`room/dragonlance/solace/shop.c`) use the system, each with their own shopkeeper NPC and level-appropriate stock. Sold items go to a shared consignment store (`room/store.c`) available at both shops.
-- **Bug fixes** — Runtime error logging in `obj/master.c`, relaxed wizard level check in `obj/leo.c`, `query_ip_name`/`query_ip_number`/`query_idle` crash guard for non-interactive objects in `obj/simul_efun.c`, wyrm gem drop fix in `room/south/lair.c` (sapphire could never drop due to off-by-one). Roommaker fixes: array overflow in max exits check, broken `long()` display string, generated code type mismatch in `query_room_maker()`, off-by-one in direction editor bounds, overly broad filename validation. Player teleport fix: error message now shows original filename instead of "0". Elevator typo fix. Well and door trap logic fixes: `&&`→`||` in open/close null-check, and `open` action was incorrectly bound to the `close` verb. Uptime display fix: church clock and wizard workroom orb now read boot time from the master object so `update` no longer resets the uptime counter. The master itself now sources boot time from `driver_info(DI_BOOT_TIME)` instead of a static variable, so a master recompile no longer zeros the uptime either. Singular/plural grammar fix for soul count in workroom orb. Docker networking fix: MUD container switched from bridge networking (`ports:`) to `network_mode: host` so `query_ip_number()` returns real client IPs instead of the Docker gateway address — fixes "last login" display and IP logging.
+- **Login security** — Player passwords are hashed with salted SHA-512, using the whole password; the original DES `crypt` ignored everything after 8 characters. Old hashes still work and are upgraded at the player's next login. Password guessing is throttled by `obj/login_guard.c`: 5 failures lock an account for that address for 5 minutes, and 30 failures from any address lock it for all but the address of its last login. Lockouts are logged to `log/LOGIN_LOCK`.
+- **Bug fixes** — Runtime error logging in `obj/master.c`, relaxed wizard level check in `obj/leo.c`, `query_ip_name`/`query_ip_number`/`query_idle` crash guard for non-interactive objects in `obj/simul_efun.c`, wyrm gem drop fix in `room/south/lair.c` (sapphire could never drop due to off-by-one). Roommaker fixes: array overflow in max exits check, broken `long()` display string, generated code type mismatch in `query_room_maker()`, off-by-one in direction editor bounds, overly broad filename validation. Player teleport fix: error message now shows original filename instead of "0". Elevator typo fix. Well and door trap logic fixes: `&&`→`||` in open/close null-check, and `open` action was incorrectly bound to the `close` verb. Uptime display fix: church clock and wizard workroom orb now read boot time from the master object so `update` no longer resets the uptime counter. The master itself now sources boot time from `driver_info(DI_BOOT_TIME)` instead of a static variable, so a master recompile no longer zeros the uptime either. Singular/plural grammar fix for soul count in workroom orb. Docker networking fix: MUD container switched from bridge networking (`ports:`) to `network_mode: host` so `query_ip_number()` returns real client IPs instead of the Docker gateway address — fixes "last login" display and IP logging. Online marker fix: startup cleanup in `obj/master.c` no longer aborts on the `..` directory entry, which left players shown as stale in the admin panel.
 
 > **Convention:** When adding new public areas to the mudlib, document them in this section.
 
@@ -245,8 +246,8 @@ docker compose -f docker/docker-compose.yml up -d admin
 |------|-------------|
 | **Dashboard** | Server overview — room count, player count, backup status, scheduler status. Graceful shutdown with configurable countdown (1-15 min) warns players in-game before stopping. "Play MUD" button opens an in-browser terminal client |
 | **Map** | Interactive world map viewer (Leaflet.js) — clickable rooms with popups showing exits (with destination name and region), region info, and file paths; room search; click-to-navigate exit links. Falls back to static PNG if JSON data is unavailable |
-| **Players** | Browse, create, edit, and delete player save files — stats, levels, inventory, flags. Live online/offline status badges poll every 10 seconds; editing is disabled while a player is online or stale to prevent save conflicts |
-| **Backups** | Create, download, restore, and delete tar.gz backups of mudlib, saves, or logs |
+| **Players** | Browse, create, edit, and delete player save files, and reset passwords — stats, levels, inventory, flags. Live online/offline status badges poll every 10 seconds; editing is disabled while a player is online or stale to prevent save conflicts |
+| **Backups** | Create, download, restore, and delete tar.gz backups of mudlib, saves, or logs. Restoring requires the game server to be stopped, and first saves the current state as a `pre-restore` backup |
 | **Scheduler** | Daily schedules for automatic map regeneration and backups, backup retention policy (configurable daily/monthly/yearly limits with automatic pruning), and on-demand actions |
 | **Play MUD** | In-browser MUD client using xterm.js — opens in a popup window from the dashboard. WebSocket-to-telnet proxy handles connection, ANSI colors, telnet ECHO negotiation (password hiding), command history (up/down arrows), and 30-second keepalive pings. No separate telnet client needed |
 
@@ -255,12 +256,13 @@ docker compose -f docker/docker-compose.yml up -d admin
 - Single admin password via `ADMIN_PASSWORD` env var (timing-safe comparison)
 - Session-based auth with 8-hour inactivity timeout (configurable via `SESSION_TIMEOUT_MINUTES`)
 - Login rate limiting (5 attempts/minute, then 60-second lockout)
+- Refuses to start with the placeholder `SECRET_KEY` or `ADMIN_PASSWORD` from `.env.example`
 - CSRF protection on all forms (Flask-WTF)
 - Security headers: CSP, X-Frame-Options, X-Content-Type-Options
 - Mudlib mounted read-write — admin can edit player saves directly
 - Container runs as non-root with `no-new-privileges`
 
-> **Production**: Bind to localhost only (`127.0.0.1:8080:8080` in docker-compose.yml) and put a reverse proxy (nginx/Caddy) with TLS in front.
+> **Remote access**: The panel listens on `127.0.0.1` by default. Set `ADMIN_BIND_IP` in `docker/.env` to a private (VPN) address to reach it from other machines, or put a reverse proxy (nginx/Caddy) with TLS in front. Do not use `0.0.0.0`: ports published by Docker bypass `ufw`.
 
 ## Design Decisions
 

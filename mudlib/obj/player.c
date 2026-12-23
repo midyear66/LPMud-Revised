@@ -53,6 +53,8 @@ void load_auto_obj(string str);
 void compute_auto_str();
 int vis();
 string check_access_list(string top, string dir, string file);
+static string hash_password(string p);
+static int password_matches(string p);
 
 #if defined(__TLS__)
 void tls_init(int handshake_result);
@@ -1218,16 +1220,64 @@ static int examine(string str) {
     return look("at " + str);
 }
 
+/*
+ * Hash a password with SHA-512 and a fresh random salt. Unlike the old
+ * hashes (13 characters), this uses every character of the password.
+ */
+static string hash_password(string p)
+{
+    string chars, salt;
+    int i;
+
+    chars = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    salt = "";
+    for (i = 0; i < 16; i++) {
+        int c;
+        c = random(sizeof(chars));
+        salt += chars[c..c];
+    }
+    return crypt(p, "$6$" + salt + "$");
+}
+
+/* Works for old and new hashes. crypt() raises an error on a bad hash. */
+static int password_matches(string p)
+{
+    string result;
+
+    if (!p || !stringp(password))
+        return 0;
+    if (catch(result = crypt(p, password)))
+        return 0;
+    return result == password;
+}
+
 static void check_password(string p)
 {
+    string ip;
+
     write("\n");
     remove_call_out("time_out");
+    ip = query_ip_number();
     if (password == 0)
         write("You have no password ! Set it with the 'password' cmd.\n");
-    else if (crypt(p, password) != password) {
-        write("Wrong password!\n");
-        destruct(myself);
-        return;
+    else {
+        if ("obj/login_guard"->query_locked(name, ip, called_from_ip)) {
+            write("Too many failed logins. Try again in a few minutes.\n");
+            destruct(myself);
+            return;
+        }
+        if (!password_matches(p)) {
+            "obj/login_guard"->record_failure(name, ip);
+            write("Wrong password!\n");
+            destruct(myself);
+            return;
+        }
+        "obj/login_guard"->record_success(name, ip);
+        /* Upgrade an old hash now that we know the real password. */
+        if (password[0..2] != "$6$") {
+            password = hash_password(p);
+            save_object("players/" + name);
+        }
     }
     move_player_to_start(0);
 #ifdef LOG_ENTER
@@ -1264,7 +1314,7 @@ static void new_password(string p)
         destruct(myself);
         return;
     }
-    password = crypt(password, 0);        /* Generate new seed. */
+    password = hash_password(password);
     "room/adv_guild"->advance(0);
     set_level(1); set_str(1); set_con(1); set_int(1); set_dex(1);
     hit_point = max_hp;
@@ -1699,7 +1749,7 @@ static int change_password(string str)
         write("Give old password as an argument.\n");
         return 1;
     }
-    if (password != 0 && password != crypt(str, password)) {
+    if (password != 0 && !password_matches(str)) {
         write("Wrong old password.\n");
         return 1;
     }
@@ -1725,7 +1775,7 @@ static void change_password2(string str)
         write("Wrong! Password not changed.\n");
         return;
     }
-    password = crypt(password2, 0);        /* Generate new seed */
+    password = hash_password(password2);
     password2 = 0;
     write("Password changed.\n");
 }

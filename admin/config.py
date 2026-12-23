@@ -45,6 +45,17 @@ class Config:
         if not cls.SECRET_KEY:
             print("FATAL: SECRET_KEY env var must be set.", file=sys.stderr)
             sys.exit(1)
+        # The placeholder in .env.example is public: anyone could forge a login.
+        if cls.SECRET_KEY.startswith("generate-with") or len(cls.SECRET_KEY) < 32:
+            print(
+                "FATAL: SECRET_KEY is the example placeholder or too short. "
+                'Generate one: python3 -c "import secrets; print(secrets.token_hex(32))"',
+                file=sys.stderr,
+            )
+            sys.exit(1)
         if not cls.ADMIN_PASSWORD:
             print("FATAL: ADMIN_PASSWORD env var must be set.", file=sys.stderr)
+            sys.exit(1)
+        if cls.ADMIN_PASSWORD == "changeme":
+            print("FATAL: ADMIN_PASSWORD is the example placeholder.", file=sys.stderr)
             sys.exit(1)
